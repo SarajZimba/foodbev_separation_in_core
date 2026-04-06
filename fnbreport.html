@@ -1,0 +1,426 @@
+{% extends 'base.html' %}
+{% block pagetitle %}F&B Item Summary{% endblock %}
+{% block home %} {% url 'bill_list' %} {% endblock %}
+{% block title %}F&B Item Summary{% endblock %}
+
+{% block content %}
+{% include 'components/title_bar.html' with title='F&B Item Summary' subtitle_date="True" %}
+
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+<style>
+    table {
+        border-collapse: collapse;
+        width: 100%;
+        margin-top: 15px;
+        font-size: 14px;
+    }
+    th, td {
+        border: 1px solid #ddd;
+        padding: 6px;
+        text-align: left;
+    }
+    th {
+        background-color: #f2f2f2;
+        font-weight: bold;
+    }
+    .group-header {
+        background: #e3f2fd;
+        font-weight: bold;
+        border-top: 2px solid #1976d2;
+    }
+    .description-header {
+        background: #f3e5f5;
+        font-weight: bold;
+    }
+    .item-row {
+        background: #ffffff;
+    }
+    .group-total-row {
+        font-weight: bold;
+        background: #e8f5e9;
+    }
+    .description-total-row {
+        font-weight: bold;
+        background: #fff3e0;
+    }
+    .grand-total-row {
+        font-weight: bold;
+        background: #ffebee;
+        border-top: 2px solid #c62828;
+    }
+    .indent-1 {
+        padding-left: 20px !important;
+    }
+    .indent-2 {
+        padding-left: 40px !important;
+    }
+    #exportBtn {
+        margin-left: 10px;
+        background: #28a745;
+        color: white;
+        border: none;
+        padding: 6px 12px;
+        border-radius: 4px;
+        cursor: pointer;
+    }
+    #exportBtn:hover {
+        background: #218838;
+    }
+    #filterForm button[type="submit"] {
+        background: #007bff;
+        color: white;
+        border: none;
+        padding: 6px 12px;
+        border-radius: 4px;
+        cursor: pointer;
+    }
+    #filterForm button[type="submit"]:hover {
+        background: #0056b3;
+    }
+    #filterForm input[type="date"] {
+        padding: 4px;
+        margin: 0 10px 0 5px;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+    }
+</style>
+
+<h3>F&B Item Report (Operational Date Wise)</h3>
+
+<form id="filterForm">
+    Start Date:
+    <input type="date" name="dateStart" required>
+
+    End Date:
+    <input type="date" name="dateEnd" required>
+
+    <button type="submit">Get Report</button>
+    <button type="button" id="exportBtn">Export to Excel</button>
+</form>
+
+<p id="error" style="color:red;"></p>
+
+<table id="reportTable">
+    <thead>
+        <tr>
+            <th>ItemType</th>
+            <th>Group</th>
+            <th>Item</th>
+            <th>Qty</th>
+            <th>Rate</th>
+            <th>Total</th>
+        </tr>
+    </thead>
+    <tbody></tbody>
+</table>
+
+<script>
+const form = document.getElementById("filterForm");
+const tableBody = document.querySelector("#reportTable tbody");
+const errorMsg = document.getElementById("error");
+const exportBtn = document.getElementById("exportBtn");
+
+let reportData = null;
+let grandTotalQty = 0;
+
+form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    tableBody.innerHTML = "";
+    errorMsg.textContent = "";
+    grandTotalQty = 0;
+
+    const formData = new FormData(form);
+
+    const payload = {
+        token: "{{ token }}",
+        outlet: "{{ outlet }}",
+        dateStart: formData.get("dateStart"),
+        dateEnd: formData.get("dateEnd")
+    };
+
+    try {
+        const response = await fetch(
+            "https://backend.tgc.silverlinepos.com/salesitems-operationaldatewise",
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            errorMsg.textContent = data.error || "Failed to load report";
+            return;
+        }
+
+        reportData = data;
+
+        // ------------------------
+        // Render table with new hierarchical structure
+        // ------------------------
+        data.groups.forEach((group, groupIndex) => {
+            let groupTotalQty = 0;
+            
+            // Group header row
+            const groupHeader = document.createElement("tr");
+            groupHeader.className = "group-header";
+            groupHeader.innerHTML = `
+                <td colspan="6"><strong>${group.group}</strong></td>
+            `;
+            tableBody.appendChild(groupHeader);
+            
+            // Process each description in the group
+            group.descriptions.forEach((desc, descIndex) => {
+                let descTotalQty = 0;
+                
+                // Description header row
+                const descHeader = document.createElement("tr");
+                descHeader.className = "description-header";
+                descHeader.innerHTML = `
+                    <td></td>
+                    <td colspan="5"><strong>${desc.description}</strong></td>
+                `;
+                tableBody.appendChild(descHeader);
+                
+                // Items under this description
+                desc.items.forEach(item => {
+                    const itemRow = document.createElement("tr");
+                    itemRow.className = "item-row";
+                    itemRow.innerHTML = `
+                        <td></td>
+                        <td></td>
+                        <td class="indent-2">${item.item_name}</td>
+                        <td>${item.qty}</td>
+                        <td>${item.rate.toFixed(2)}</td>
+                        <td>${item.total.toFixed(2)}</td>
+                    `;
+                    tableBody.appendChild(itemRow);
+                    
+                    descTotalQty += parseFloat(item.qty) || 0;
+                });
+                
+                // Description total row
+                const descTotal = document.createElement("tr");
+                descTotal.className = "description-total-row";
+                descTotal.innerHTML = `
+                    <td></td>
+                    <td></td>
+                    <td></td>
+                    <td><strong>${descTotalQty}</strong></td>
+                    <td></td>
+                    <td><strong>${desc.description_total.toFixed(2)}</strong></td>
+                `;
+                tableBody.appendChild(descTotal);
+                
+                groupTotalQty += descTotalQty;
+                
+                // Add empty row between descriptions (except after last description)
+                if (descIndex < group.descriptions.length - 1) {
+                    const spacer = document.createElement("tr");
+                    spacer.innerHTML = `
+                        <td style="border: none; height: 3px;" colspan="6"></td>
+                    `;
+                    tableBody.appendChild(spacer);
+                }
+            });
+            
+            // Group total row
+            const groupTotal = document.createElement("tr");
+            groupTotal.className = "group-total-row";
+            groupTotal.innerHTML = `
+                <td><strong>${group.group} Total</strong></td>
+                <td></td>
+                <td></td>
+                <td><strong>${groupTotalQty}</strong></td>
+                <td></td>
+                <td><strong>${group.group_total.toFixed(2)}</strong></td>
+            `;
+            tableBody.appendChild(groupTotal);
+            
+            grandTotalQty += groupTotalQty;
+            
+            // Add empty row between groups (except after last group)
+            if (groupIndex < data.groups.length - 1) {
+                const spacer = document.createElement("tr");
+                spacer.innerHTML = `
+                    <td style="border: none; height: 10px;" colspan="6"></td>
+                `;
+                tableBody.appendChild(spacer);
+            }
+        });
+
+        // Grand total row
+        const grandTotal = document.createElement("tr");
+        grandTotal.className = "grand-total-row";
+        grandTotal.innerHTML = `
+            <td><strong>GRAND TOTAL</strong></td>
+            <td></td>
+            <td></td>
+            <td><strong>${grandTotalQty}</strong></td>
+            <td></td>
+            <td><strong>${data.grand_total.toFixed(2)}</strong></td>
+        `;
+        tableBody.appendChild(grandTotal);
+
+    } catch (err) {
+        errorMsg.textContent = err.message;
+    }
+});
+
+// ------------------------
+// EXPORT TO EXCEL (New Format with Groups & Descriptions)
+// ------------------------
+exportBtn.addEventListener("click", () => {
+    if (!reportData) {
+        alert("No data to export. Please generate a report first.");
+        return;
+    }
+
+    const excelRows = [];
+    let overallTotalQty = 0;
+
+    // Add headers
+    excelRows.push(["ItemType", "Group", "Item", "Qty", "Rate", "Total"]);
+
+    // Process each group
+    reportData.groups.forEach((group, groupIndex) => {
+        let groupTotalQty = 0;
+        
+        // Add group header
+        excelRows.push([group.group, "", "", "", "", ""]);
+        
+        // Process each description in the group
+        group.descriptions.forEach((desc, descIndex) => {
+            let descTotalQty = 0;
+            
+            // Add description header
+            excelRows.push(["", desc.description, "", "", "", ""]);
+            
+            // Add items under this description
+            desc.items.forEach(item => {
+                excelRows.push([
+                    "",
+                    "",
+                    item.item_name,
+                    item.qty,
+                    item.rate.toFixed(2),
+                    item.total.toFixed(2)
+                ]);
+                descTotalQty += parseFloat(item.qty) || 0;
+            });
+            
+            // Add description total
+            excelRows.push([
+                "",
+                "",
+                "",
+                descTotalQty,
+                "",
+                desc.description_total.toFixed(2)
+            ]);
+            
+            groupTotalQty += descTotalQty;
+            
+            // Add empty row between descriptions
+            excelRows.push(["", "", "", "", "", ""]);
+        });
+        
+        // Add group total
+        excelRows.push([
+            `${group.group} Total`,
+            "",
+            "",
+            groupTotalQty,
+            "",
+            group.group_total.toFixed(2)
+        ]);
+        
+        overallTotalQty += groupTotalQty;
+        
+        // Add empty row between groups (except after last group)
+        if (groupIndex < reportData.groups.length - 1) {
+            excelRows.push(["", "", "", "", "", ""]);
+        }
+    });
+
+    // Add grand total row
+    excelRows.push([
+        "GRAND TOTAL",
+        "",
+        "",
+        overallTotalQty,
+        "",
+        reportData.grand_total.toFixed(2)
+    ]);
+
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(excelRows);
+    
+    // Apply column widths
+    const wscols = [
+        {wch: 20}, // Group column
+        {wch: 25}, // Description column
+        {wch: 30}, // Item column
+        {wch: 10}, // Qty column
+        {wch: 10}, // Rate column
+        {wch: 15}  // Total column
+    ];
+    ws['!cols'] = wscols;
+    
+    // Add formatting for headers and totals
+    const headerRows = [];
+    const boldRows = [];
+    
+    for (let i = 0; i < excelRows.length; i++) {
+        const row = excelRows[i];
+        
+        // Group headers (row has group name but no description or item)
+        if (row[0] && !row[1] && !row[2] && i > 0) {
+            headerRows.push(i);
+        }
+        
+        // Description headers (row has description but no group or item)
+        else if (!row[0] && row[1] && !row[2]) {
+            headerRows.push(i);
+        }
+        
+        // Total rows (contains "Total" in any cell)
+        else if (row.some(cell => typeof cell === 'string' && cell.includes("Total"))) {
+            boldRows.push(i);
+        }
+    }
+    
+    // Apply styles
+    if (!ws['!rows']) ws['!rows'] = [];
+    
+    // Header rows (group and description headers)
+    headerRows.forEach(rowIndex => {
+        if (!ws['!rows'][rowIndex]) ws['!rows'][rowIndex] = {};
+        ws['!rows'][rowIndex].s = { 
+            fill: { fgColor: { rgb: "E3F2FD" } },
+            font: { bold: true }
+        };
+    });
+    
+    // Bold rows for totals
+    boldRows.forEach(rowIndex => {
+        if (!ws['!rows'][rowIndex]) ws['!rows'][rowIndex] = {};
+        ws['!rows'][rowIndex].s = { font: { bold: true } };
+    });
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "F&B Item Report");
+
+    // Generate filename
+    const startDate = form.querySelector('[name="dateStart"]').value;
+    const endDate = form.querySelector('[name="dateEnd"]').value;
+    const fileName = `F&B_Item_Report_${startDate}_to_${endDate}.xlsx`;
+    
+    XLSX.writeFile(wb, fileName);
+});
+</script>
+
+{% endblock %}
